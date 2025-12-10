@@ -1,14 +1,16 @@
+import ast
 import json
 import logging
 import os
 import shutil
+import subprocess
 import sys
 
 import paramiko
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse, StreamingHttpResponse
-from django.shortcuts import render_to_response
+from django.shortcuts import render
 from django.utils.safestring import mark_safe
-from djcelery.models import PeriodicTask
+from django_celery_beat.models import PeriodicTask
 from dwebsocket import accept_websocket
 
 from ApiManager import separator
@@ -17,7 +19,7 @@ from ApiManager.models import ProjectInfo, ModuleInfo, TestCaseInfo, UserInfo, E
 from ApiManager.tasks import main_hrun
 from ApiManager.utils.common import module_info_logic, project_info_logic, case_info_logic, config_info_logic, \
     set_filter_session, get_ajax_msg, register_info_logic, task_logic, load_modules, upload_file_logic, \
-    init_filter_session, get_total_values, timestamp_to_datetime
+    init_filter_session, get_total_values, timestamp_to_datetime, APIResponse
 from ApiManager.utils.operation import env_data_logic, del_module_data, del_project_data, del_test_data, copy_test_data, \
     del_report_data, add_suite_data, copy_suite_data, del_suite_data, edit_suite_data, add_test_reports
 from ApiManager.utils.pagination import get_pager_info
@@ -59,9 +61,9 @@ def login(request):
         else:
             logger.info('{username} 登录失败, 请检查用户名或者密码'.format(username=username))
             request.session["login_status"] = False
-            return render_to_response("login.html")
+            return render(request, "login.html")
     elif request.method == 'GET':
-        return render_to_response("login.html")
+        return render(request, "login.html")
 
 
 def register(request):
@@ -70,12 +72,29 @@ def register(request):
     :param request:
     :return:
     """
-    if request.is_ajax():
-        user_info = json.loads(request.body.decode('utf-8'))
+    if request.is_ajax() or request.method == 'POST':
+        # 处理AJAX或POST请求
+        if request.content_type == 'application/json':
+            user_info = json.loads(request.body.decode('utf-8'))
+        else:
+            # 处理表单POST数据 - 注意字段名是account而不是username
+            user_info = {
+                'account': request.POST.get('account', ''),
+                'password': request.POST.get('password', ''),
+                'email': request.POST.get('email', '')
+            }
         msg = register_info_logic(**user_info)
-        return HttpResponse(get_ajax_msg(msg, '恭喜您，账号已成功注册'))
+        if request.is_ajax() or request.content_type == 'application/json':
+            return HttpResponse(get_ajax_msg(msg, '恭喜您，账号已成功注册'))
+        else:
+            # 重定向到登录页面或其他页面
+            if msg == 'ok':
+                return HttpResponseRedirect('/api/login/')
+            else:
+                # 返回错误信息到注册页面
+                return render(request, "register.html", {'error': msg})
     elif request.method == 'GET':
-        return render_to_response("register.html")
+        return render(request, "register.html")
 
 
 @login_check
@@ -119,7 +138,7 @@ def index(request):
     }
 
     init_filter_session(request)
-    return render_to_response('index.html', manage_info)
+    return render(request, 'index.html', manage_info)
 
 
 @login_check
@@ -139,7 +158,7 @@ def add_project(request):
         manage_info = {
             'account': account
         }
-        return render_to_response('add_project.html', manage_info)
+        return render(request, 'add_project.html', manage_info)
 
 
 @login_check
@@ -159,7 +178,7 @@ def add_module(request):
             'account': account,
             'data': ProjectInfo.objects.all().values('project_name')
         }
-        return render_to_response('add_module.html', manage_info)
+        return render(request, 'add_module.html', manage_info)
 
 
 @login_check
@@ -179,7 +198,7 @@ def add_case(request):
             'account': account,
             'project': ProjectInfo.objects.all().values('project_name').order_by('-create_time')
         }
-        return render_to_response('add_case.html', manage_info)
+        return render(request, 'add_case.html', manage_info)
 
 
 @login_check
@@ -199,7 +218,7 @@ def add_config(request):
             'account': account,
             'project': ProjectInfo.objects.all().values('project_name').order_by('-create_time')
         }
-        return render_to_response('add_config.html', manage_info)
+        return render(request, 'add_config.html', manage_info)
 
 
 @login_check
@@ -210,76 +229,187 @@ def run_test(request):
     :return:
     """
 
-    kwargs = {
-        "failfast": False,
-    }
-    runner = HttpRunner(**kwargs)
-
     testcase_dir_path = os.path.join(os.getcwd(), "suite")
     testcase_dir_path = os.path.join(testcase_dir_path, get_time_stamp())
 
+    logger.info(f"run_test request - is_ajax: {request.is_ajax()}, method: {request.method}, content_type: {request.content_type}")
+
     if request.is_ajax():
-        kwargs = json.loads(request.body.decode('utf-8'))
-        id = kwargs.pop('id')
-        base_url = kwargs.pop('env_name')
-        type = kwargs.pop('type')
-        run_test_by_type(id, base_url, testcase_dir_path, type)
-        report_name = kwargs.get('report_name', None)
-        main_hrun.delay(testcase_dir_path, report_name)
-        return HttpResponse('用例执行中，请稍后查看报告即可,默认时间戳命名报告')
+        try:
+            kwargs = json.loads(request.body.decode('utf-8'))
+            id = kwargs.pop('id')
+            base_url = kwargs.pop('env_name')
+            type = kwargs.pop('type', 'test')
+            report_name = kwargs.get('report_name', None)
+            sync_execute = kwargs.get('sync_execute', False)  # 新增同步执行参数
+
+            run_test_by_type(id, base_url, testcase_dir_path, type)
+
+            if sync_execute:
+                # 同步执行，返回详细结果
+                try:
+                    result = main_hrun(testcase_dir_path, report_name)
+                    if result == 'ok':
+                        return HttpResponse('测试执行成功！请查看报告。')
+                    else:
+                        return HttpResponse('测试执行失败！请检查配置和环境。')
+                except Exception as e:
+                    return HttpResponse(f'测试执行异常: {str(e)}')
+            else:
+                # 异步执行
+                main_hrun.delay(testcase_dir_path, report_name)
+                return HttpResponse('用例执行中，请稍后查看报告即可,默认时间戳命名报告')
+        except KeyError as e:
+            logger.error(f"Missing required parameter in run_test request: {e}")
+            return JsonResponse({'status': 'error', 'message': f'缺少必需参数: {e}'}, status=400)
+        except json.JSONDecodeError as e:
+            logger.error(f"Invalid JSON in run_test request: {e}")
+            return JsonResponse({'status': 'error', 'message': '无效的JSON格式'}, status=400)
+        except Exception as e:
+            logger.error(f"Unexpected error in run_test: {e}", exc_info=True)
+            return JsonResponse({'status': 'error', 'message': '服务器内部错误'}, status=500)
     else:
-        id = request.POST.get('id')
-        base_url = request.POST.get('env_name')
-        type = request.POST.get('type', 'test')
+        try:
+            id = request.POST.get('id')
+            base_url = request.POST.get('env_name')
+            type = request.POST.get('type', 'test')
+            report_name = request.POST.get('report_name', None)
 
-        run_test_by_type(id, base_url, testcase_dir_path, type)
-        runner.run(testcase_dir_path)
-        shutil.rmtree(testcase_dir_path)
-        runner.summary = timestamp_to_datetime(runner.summary, type=False)
+            if not id or not base_url:
+                return HttpResponse('缺少必需参数: id 或 env_name')
 
-        return render_to_response('report_template.html', runner.summary)
+            run_test_by_type(id, base_url, testcase_dir_path, type)
+            # Use the main_hrun task to execute tests consistently
+            try:
+                result = main_hrun(testcase_dir_path, report_name)
+                if result == 'ok':
+                    return HttpResponse('测试执行成功')
+                else:
+                    return HttpResponse('测试执行失败')
+            except Exception as e:
+                return HttpResponse(f'测试执行异常: {str(e)}')
+        except Exception as e:
+            logger.error(f"Unexpected error in run_test (POST): {e}", exc_info=True)
+            return HttpResponse('服务器内部错误')
 
 
 @login_check
 def run_batch_test(request):
     """
     批量运行用例
-    :param request:
-    :return:
-    """
-
-    kwargs = {
-        "failfast": False,
+    新版本支持统一的数据格式
+    请求格式:
+    {
+        "test_items": ["suite_1=1", "suite_2=2"],
+        "env_name": "测试环境",
+        "type": "suite",
+        "report_name": "自定义报告名",
+        "sync_execute": true
     }
-    runner = HttpRunner(**kwargs)
+    :param request:
+    :return: JsonResponse
+    """
+    import logging
+    from datetime import datetime
 
-    testcase_dir_path = os.path.join(os.getcwd(), "suite")
-    testcase_dir_path = os.path.join(testcase_dir_path, get_time_stamp())
+    try:
+        # 解析请求数据
+        if request.method != 'POST':
+            return APIResponse.json_error("仅支持POST请求", 405)
 
-    if request.is_ajax():
-        kwargs = json.loads(request.body.decode('utf-8'))
-        test_list = kwargs.pop('id')
-        base_url = kwargs.pop('env_name')
-        type = kwargs.pop('type')
-        report_name = kwargs.get('report_name', None)
-        run_by_batch(test_list, base_url, testcase_dir_path, type=type)
-        main_hrun.delay(testcase_dir_path, report_name)
-        return HttpResponse('用例执行中，请稍后查看报告即可,默认时间戳命名报告')
-    else:
-        type = request.POST.get('type', None)
-        base_url = request.POST.get('env_name')
-        test_list = request.body.decode('utf-8').split('&')
-        if type:
-            run_by_batch(test_list, base_url, testcase_dir_path, type=type, mode=True)
+        # 获取请求数据
+        if request.content_type == 'application/json':
+            kwargs = json.loads(request.body.decode('utf-8'))
         else:
-            run_by_batch(test_list, base_url, testcase_dir_path)
+            # 兼容旧的表单格式
+            kwargs = {}
+            if request.is_ajax():
+                # AJAX请求，可能是旧格式
+                old_data = json.loads(request.body.decode('utf-8'))
+                # 转换旧格式到新格式
+                test_items = []
+                for key, value in old_data.items():
+                    if key not in ['env_name', 'type', 'report_name', 'sync_execute']:
+                        test_items.append(f"{key}={value}")
+                kwargs = {
+                    'test_items': test_items,
+                    'env_name': old_data.get('env_name', ''),
+                    'type': old_data.get('type', ''),
+                    'report_name': old_data.get('report_name', None),
+                    'sync_execute': old_data.get('sync_execute', False)
+                }
+            else:
+                # 普通表单请求
+                test_items = []
+                for key, value in request.POST.items():
+                    if key.startswith('suite_'):
+                        test_items.append(f"{key}={value}")
+                kwargs = {
+                    'test_items': test_items,
+                    'env_name': request.POST.get('env_name', ''),
+                    'type': request.POST.get('type', ''),
+                    'report_name': request.POST.get('report_name', None),
+                    'sync_execute': request.POST.get('sync_execute', 'False').lower() == 'true'
+                }
 
-        runner.run(testcase_dir_path)
+        # 验证必需参数
+        test_items = kwargs.get('test_items', [])
+        if not test_items:
+            return APIResponse.json_error("请选择要执行的测试套件", 400)
 
-        shutil.rmtree(testcase_dir_path)
-        runner.summary = timestamp_to_datetime(runner.summary,type=False)
+        base_url = kwargs.get('env_name', '')
+        test_type = kwargs.get('type', '')
+        report_name = kwargs.get('report_name', None)
+        sync_execute = kwargs.get('sync_execute', False)
 
-        return render_to_response('report_template.html', runner.summary)
+        # 创建测试目录
+        testcase_dir_path = os.path.join(os.getcwd(), "suite", get_time_stamp())
+        os.makedirs(testcase_dir_path, exist_ok=True)
+
+        logging.info(f"Batch test execution - test_items: {test_items}, base_url: {base_url}, type: {test_type}")
+        logging.info(f"Test directory: {testcase_dir_path}")
+
+        # 生成测试用例
+        if test_type:
+            run_by_batch(test_items, base_url, testcase_dir_path, type=test_type, mode=True)
+        else:
+            run_by_batch(test_items, base_url, testcase_dir_path)
+
+        # 准备响应数据
+        response_data = {
+            'execution_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            'test_count': len(test_items),
+            'test_type': test_type,
+            'sync_execute': sync_execute
+        }
+
+        if sync_execute:
+            # 同步执行
+            try:
+                result = main_hrun(testcase_dir_path, report_name)
+                if result == 'ok':
+                    # 获取最新的报告ID
+                    latest_report = TestReports.objects.latest('create_time')
+                    response_data['report_id'] = latest_report.id
+                    response_data['report_url'] = f'/api/view_report/{latest_report.id}/'
+                    return APIResponse.json_response(response_data, "测试执行成功")
+                else:
+                    return APIResponse.json_error("测试执行失败，请检查配置和环境", 500)
+            except Exception as e:
+                logging.error(f"Sync execution error: {str(e)}", exc_info=True)
+                return APIResponse.json_error("测试执行异常", 500, {"error": str(e)})
+        else:
+            # 异步执行
+            main_hrun.delay(testcase_dir_path, report_name)
+            response_data['message'] = "测试已在后台执行，请稍后查看报告"
+            return APIResponse.json_response(response_data, "批量测试已启动")
+
+    except json.JSONDecodeError as e:
+        logging.error(f"JSON解析错误: {str(e)}")
+        return APIResponse.json_error("请求数据格式错误", 400)
+    except Exception as e:
+        logging.error(f"批量测试执行异常: {str(e)}", exc_info=True)
+        return APIResponse.json_error("服务器内部错误", 500)
 
 
 @login_check
@@ -312,7 +442,7 @@ def project_list(request, id):
             'env': EnvInfo.objects.all().order_by('-create_time'),
             'project_all': ProjectInfo.objects.all().order_by('-update_time')
         }
-        return render_to_response('project_list.html', manage_info)
+        return render(request, 'project_list.html', manage_info)
 
 
 @login_check
@@ -344,7 +474,7 @@ def module_list(request, id):
             'env': EnvInfo.objects.all().order_by('-create_time'),
             'project': ProjectInfo.objects.all().order_by('-update_time')
         }
-        return render_to_response('module_list.html', manage_info)
+        return render(request, 'module_list.html', manage_info)
 
 
 @login_check
@@ -378,7 +508,7 @@ def test_list(request, id):
             'env': EnvInfo.objects.all().order_by('-create_time'),
             'project': ProjectInfo.objects.all().order_by('-update_time')
         }
-        return render_to_response('test_list.html', manage_info)
+        return render(request, 'test_list.html', manage_info)
 
 
 @login_check
@@ -409,7 +539,7 @@ def config_list(request, id):
             'info': filter_query,
             'project': ProjectInfo.objects.all().order_by('-update_time')
         }
-        return render_to_response('config_list.html', manage_info)
+        return render(request, 'config_list.html', manage_info)
 
 
 @login_check
@@ -428,16 +558,16 @@ def edit_case(request, id=None):
         return HttpResponse(get_ajax_msg(msg, '/api/test_list/1/'))
 
     test_info = TestCaseInfo.objects.get_case_by_id(id)
-    request = eval(test_info[0].request)
+    test_request = eval(test_info[0].request)
     include = eval(test_info[0].include)
     manage_info = {
         'account': account,
         'info': test_info[0],
-        'request': request['test'],
+        'request': test_request['test'],
         'include': include,
         'project': ProjectInfo.objects.all().values('project_name').order_by('-create_time')
     }
-    return render_to_response('edit_case.html', manage_info)
+    return render(request, 'edit_case.html', manage_info)
 
 
 @login_check
@@ -456,15 +586,15 @@ def edit_config(request, id=None):
         return HttpResponse(get_ajax_msg(msg, '/api/config_list/1/'))
 
     config_info = TestCaseInfo.objects.get_case_by_id(id)
-    request = eval(config_info[0].request)
+    config_request = eval(config_info[0].request)
     manage_info = {
         'account': account,
         'info': config_info[0],
-        'request': request['config'],
+        'request': config_request['config'],
         'project': ProjectInfo.objects.all().values(
             'project_name').order_by('-create_time')
     }
-    return render_to_response('edit_config.html', manage_info)
+    return render(request, 'edit_config.html', manage_info)
 
 
 @login_check
@@ -482,7 +612,7 @@ def env_set(request):
         return HttpResponse(get_ajax_msg(msg, 'ok'))
 
     elif request.method == 'GET':
-        return render_to_response('env_list.html', {'account': account})
+        return render(request, 'env_list.html', {'account': account})
 
 
 @login_check
@@ -503,7 +633,7 @@ def env_list(request, id):
             'env': env_lists[1],
             'page_list': env_lists[0],
         }
-        return render_to_response('env_list.html', manage_info)
+        return render(request, 'env_list.html', manage_info)
 
 
 @login_check
@@ -531,7 +661,7 @@ def report_list(request, id):
             'page_list': report_list[0],
             'info': filter_query
         }
-        return render_to_response('report_list.html', manage_info)
+        return render(request, 'report_list.html', manage_info)
 
 
 @login_check
@@ -542,8 +672,21 @@ def view_report(request, id):
     :param id: str or int：报告名称索引
     :return:
     """
-    reports = TestReports.objects.get(id=id).reports
-    return render_to_response('view_report.html', {"reports": mark_safe(reports)})
+    from jinja2 import Environment, FileSystemLoader
+    import json
+    import os
+
+    # 获取报告数据
+    report_obj = TestReports.objects.get(id=id)
+    template_data = json.loads(report_obj.reports)
+
+    # 重新渲染HTML模板
+    template_dir = os.path.join(os.getcwd(), "templates")
+    env = Environment(loader=FileSystemLoader(template_dir))
+    template = env.get_template("extent_report_template.html")
+    html_content = template.render(**template_data)
+
+    return HttpResponse(html_content)
 
 
 @login_check
@@ -572,7 +715,7 @@ def periodictask(request, id):
             'page_list': task_list[0],
             'info': filter_query
         }
-    return render_to_response('periodictask_list.html', manage_info)
+    return render(request, 'periodictask_list.html', manage_info)
 
 
 @login_check
@@ -594,7 +737,7 @@ def add_task(request):
             'env': EnvInfo.objects.all().order_by('-create_time'),
             'project': ProjectInfo.objects.all().order_by('-create_time')
         }
-        return render_to_response('add_task.html', info)
+        return render(request, 'add_task.html', info)
 
 
 @login_check
@@ -684,11 +827,26 @@ def download_report(request, id):
 def debugtalk(request, id=None):
     if request.method == 'GET':
         debugtalk = DebugTalk.objects.values('id', 'debugtalk').get(id=id)
-        return render_to_response('debugtalk.html', debugtalk)
+        return render(request, 'debugtalk.html', debugtalk)
     else:
         id = request.POST.get('id')
         debugtalk = request.POST.get('debugtalk')
         code = debugtalk.replace('new_line', '\r\n')
+
+        # 验证Python语法
+        try:
+            if code.strip():  # 如果代码不为空
+                ast.parse(code)
+        except SyntaxError as e:
+            error_msg = f"Python语法错误: {e.msg} (行 {e.lineno}, 列 {e.offset})"
+            # 返回错误信息到前端
+            if request.is_ajax():
+                return JsonResponse({'status': 'error', 'message': error_msg})
+            else:
+                # 对于非AJAX请求，可以重定向回编辑页面并显示错误
+                # 这里简化处理，直接返回错误页面
+                return HttpResponse(f'<script>alert("{error_msg}"); window.history.back();</script>')
+
         obj = DebugTalk.objects.get(id=id)
         obj.debugtalk = code
         obj.save()
@@ -712,7 +870,7 @@ def debugtalk_list(request, id):
         'debugtalk': debugtalk[1],
         'page_list': debugtalk[0],
     }
-    return render_to_response('debugtalk_list.html', manage_info)
+    return render(request, 'debugtalk_list.html', manage_info)
 
 
 @login_check
@@ -739,7 +897,7 @@ def suite_list(request, id):
             'env': EnvInfo.objects.all().order_by('-create_time'),
             'project': ProjectInfo.objects.all().order_by('-update_time')
         }
-        return render_to_response('suite_list.html', manage_info)
+        return render(request, 'suite_list.html', manage_info)
 
 
 @login_check
@@ -755,7 +913,7 @@ def add_suite(request):
             'account': account,
             'project': ProjectInfo.objects.all().values('project_name').order_by('-create_time')
         }
-        return render_to_response('add_suite.html', manage_info)
+        return render(request, 'add_suite.html', manage_info)
 
 
 @login_check
@@ -773,14 +931,13 @@ def edit_suite(request, id=None):
         'project': ProjectInfo.objects.all().values(
             'project_name').order_by('-create_time')
     }
-    return render_to_response('edit_suite.html', manage_info)
+    return render(request, 'edit_suite.html', manage_info)
 
 
 @login_check
-@accept_websocket
 def echo(request):
     if not request.is_websocket():
-        return render_to_response('echo.html')
+        return render(request, 'echo.html')
     else:
         servers = []
         for message in request.websocket:

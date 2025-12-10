@@ -10,27 +10,29 @@
     <meta name="renderer" content="webkit">
     <meta http-equiv="Cache-Control" content="no-siteapp"/>
 
-    {% load staticfiles %}
+    {% load static %}
     <meta name="apple-mobile-web-app-title" content="HttpRunnerManager"/>
-    <link href="https://cdn.bootcss.com/bootstrap/3.3.7/css/bootstrap.min.css" rel="stylesheet" media="screen"/>
-    <link rel="stylesheet" href="https://cdn.bootcss.com/bootstrap-fileinput/4.4.8/css/fileinput.css"/>
-    <script src="https://cdn.bootcss.com/jquery/2.1.1/jquery.min.js"></script>
-    <script src="https://cdn.bootcss.com/bootstrap-fileinput/4.4.8/js/fileinput.js"></script>
-    <script src="http://cdn.static.runoob.com/libs/bootstrap/3.3.7/js/bootstrap.min.js"></script>
-    <script src="https://cdn.bootcss.com/bootstrap-fileinput/4.4.8/js/fileinput.min.js"></script>
-    <link rel="stylesheet" href="https://cdn.bootcss.com/bootstrap-fileinput/4.4.8/css/fileinput.min.css"/>
+    <link href="{% static 'vendor/bootstrap/bootstrap.min.css' %}" rel="stylesheet" media="screen"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css"/>
+    <link rel="stylesheet" href="{% static 'vendor/bootstrap-fileinput/fileinput.css' %}"/>
+    <script src="{% static 'vendor/jquery/jquery.min.js' %}"></script>
+    <script src="{% static 'vendor/bootstrap-fileinput/fileinput.js' %}"></script>
+    <script src="{% static 'vendor/bootstrap/bootstrap.min.js' %}"></script>
+    <script src="{% static 'vendor/bootstrap-fileinput/fileinput.min.js' %}"></script>
+    <link rel="stylesheet" href="{% static 'vendor/bootstrap-fileinput/fileinput.min.css' %}"/>
 
-    <link rel="stylesheet" href="http://cdn.amazeui.org/amazeui/2.7.2/css/amazeui.min.css"/>
+    <link rel="stylesheet" href="{% static 'vendor/amazeui/amazeui.min.css' %}"/>
     <link rel="stylesheet" href="{% static 'assets/css/admin.css' %}">
     <link rel="stylesheet" href="{% static 'assets/css/common.css' %}">
 
-    <script src="https://cdn.bootcss.com/amazeui/2.7.2/js/amazeui.min.js"></script>
-    <script src="https://cdn.bootcss.com/jquery.serializeJSON/2.9.0/jquery.serializejson.min.js"></script>
+    <script src="{% static 'vendor/amazeui/amazeui.min.js' %}"></script>
+    <script src="{% static 'vendor/jquery/jquery.serializejson.min.js' %}"></script>
+    <!-- 使用CDN加载ACE编辑器以避免本地文件缺失问题 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.2.6/ace.js" type="text/javascript"
             charset="utf-8"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.2.6/ext-language_tools.js" type="text/javascript"
             charset="utf-8"></script>
-    <script src="//apps.bdimg.com/libs/jqueryui/1.10.4/jquery-ui.min.js"></script>
+    <script src="{% static 'vendor/jquery-ui/jquery-ui.min.js' %}"></script>
 
     <script src="{% static 'assets/js/app.js' %}"></script>
     <script src="{% static 'assets/js/commons.js' %}"></script>
@@ -220,7 +222,7 @@
                 showRemove: false,
                 showCaption: true,//是否显示标题
                 browseClass: "btn btn-primary", //按钮样式
-                previewFileIcon: "<i class='glyphicon glyphicon-king'></i>",
+                previewFileIcon: "<i class='fa fa-file'></i>",
                 maxFileCount: 10,
                 msgFilesTooMany: "选择文件超过了最大数量",
                 maxFileSize: 2000,

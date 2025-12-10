@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}用例信息{% endblock %}
-{% load staticfiles %}
+{% load static %}
 {% load custom_tags %}
 {% block content %}
 
@@ -272,11 +272,43 @@
                 $('#select_env').modal({
                         relatedTarget: this,
                         onConfirm: function () {
-                            var data = $("#test_list").serializeJSON();
-                            var json2map = JSON.stringify(data);
-                            var obj = JSON.parse(json2map);
-                            obj['env_name'] = $('#env_name').val();
-                            post('/api/run_batch_test/', obj)
+                            // 收集选中的测试用例
+                            var testItems = [];
+                            $("input:checked").each(function() {
+                                var id = $(this).val();
+                                testItems.push('testcase_' + id + '=' + id);
+                            });
+
+                            // 构建正确的请求数据
+                            var requestData = {
+                                test_items: testItems,
+                                env_name: $('#env_name').val(),
+                                type: 'test',
+                                sync_execute: true  // 启用同步执行以获取详细结果
+                            };
+
+                            // 使用 AJAX 方式调用，不跳转页面
+                            $.ajax({
+                                type: 'POST',
+                                url: '/api/run_batch_test/',
+                                data: JSON.stringify(requestData),
+                                contentType: "application/json",
+                                success: function (response) {
+                                    // 检查是否包含报告URL，如果有则显示带链接的消息
+                                    if (response && response.data && response.data.report_url) {
+                                        var message = response.message + '<br/><a href="' + response.data.report_url + '" target="_blank" class="am-btn am-btn-primary am-round am-btn-xs">查看测试报告</a>';
+                                        myAlert(message);
+                                    } else {
+                                        // 显示普通消息
+                                        myAlert(response);
+                                    }
+                                },
+                                error: function (xhr, status, error) {
+                                    // 显示错误详情
+                                    var errorMessage = xhr.responseText || '测试执行失败，请检查日志';
+                                    myAlert('执行失败: ' + errorMessage);
+                                }
+                            });
                         },
                         onCancel: function () {
                         }
@@ -312,10 +344,32 @@
             $('#select_env').modal({
                 relatedTarget: this,
                 onConfirm: function () {
-                    post('/api/run_test/', {
-                        'id': index,
-                        'env_name': $('#env_name').val()
-                    })
+                    // 使用 AJAX 方式调用，不跳转页面
+                    $.ajax({
+                        type: 'POST',
+                        url: '/api/run_test/',
+                        data: JSON.stringify({
+                            'id': index,
+                            'env_name': $('#env_name').val(),
+                            'sync_execute': true
+                        }),
+                        contentType: "application/json",
+                        success: function (response) {
+                            // 检查是否包含报告URL，如果有则显示带链接的消息
+                            if (response && response.data && response.data.report_url) {
+                                var message = response.message + '<br/><a href="' + response.data.report_url + '" target="_blank" class="am-btn am-btn-primary am-round am-btn-xs">查看测试报告</a>';
+                                myAlert(message);
+                            } else {
+                                // 显示普通消息
+                                myAlert(response);
+                            }
+                        },
+                        error: function (xhr, status, error) {
+                            // 显示错误详情
+                            var errorMessage = xhr.responseText || '测试执行失败，请检查日志';
+                            myAlert('执行失败: ' + errorMessage);
+                        }
+                    });
                 },
                 onCancel: function () {
                 }

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}新增模块{% endblock %}
-{% load staticfiles %}
+{% load static %}
 {% block content %}
 
     <div class=" admin-content">
@@ -18,7 +18,7 @@
                             <input type="text" class="form-control" id="module_name"
                                    aria-describedby="inputSuccess3Status" name="module_name" placeholder="请输入模块名称"
                                    value="">
-                            <span class="glyphicon glyphicon-th-list form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-th-list form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
                     <div class="form-group">
@@ -38,7 +38,7 @@
                         <div class="col-md-5">
                             <input type="text" class="form-control" id="test_user" name="test_user"
                                    aria-describedby="inputSuccess3Status" placeholder="请输入参与的测试人员" value="">
-                            <span class="glyphicon glyphicon-user form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-user form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
 
@@ -47,7 +47,7 @@
                         <div class="col-md-5">
                             <textarea type="text" rows="3" class="form-control" id="simple_desc" name="simple_desc"
                                       aria-describedby="inputSuccess3Status" placeholder="模块简单概述"></textarea>
-                            <span class="glyphicon glyphicon-paperclip form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-paperclip form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
 
@@ -56,7 +56,7 @@
                         <div class="col-md-5">
                             <textarea type="text" rows="3" class="form-control" id="other_desc" name="other_desc"
                                       aria-describedby="inputSuccess3Status" placeholder="模块其他相关信息描述"></textarea>
-                            <span class="glyphicon glyphicon-paperclip form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-paperclip form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
                     <div class="am-form-group am-cf">

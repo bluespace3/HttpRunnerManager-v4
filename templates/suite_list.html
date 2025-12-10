@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}suite列表{% endblock %}
-{% load staticfiles %}
+{% load static %}
 {% load custom_tags %}
 {% block content %}
     <div class="am-modal am-modal-confirm" tabindex="-1" id="select_env">
@@ -289,6 +289,33 @@
             }
         });
 
+        // 统一处理AJAX响应的函数
+        function handleAjaxResponse(response, successCallback) {
+            if (typeof response === 'string') {
+                // 兼容旧的字符串响应
+                myAlert(response);
+                if (successCallback) successCallback();
+            } else if (response && response.status) {
+                // 新的JSON响应格式
+                if (response.status === 'success') {
+                    var message = response.message || '操作成功';
+                    if (response.data && response.data.report_url) {
+                        message += ' <a href="' + response.data.report_url + '" target="_blank">查看报告</a>';
+                    }
+                    myAlert(message);
+                    if (successCallback) successCallback(response);
+                } else {
+                    var errorMsg = response.message || '操作失败';
+                    if (response.details && response.details.error) {
+                        errorMsg += ': ' + response.details.error;
+                    }
+                    myAlert('错误: ' + errorMsg, 'error');
+                }
+            } else {
+                myAlert('未知响应格式: ' + JSON.stringify(response), 'error');
+            }
+        }
+
         function run_test(mode, url, type) {
             if (mode === 'batch') {
                 if ($("input:checked").size() === 0) {
@@ -299,36 +326,84 @@
             $('#select_env').modal({
                 relatedTarget: this,
                 onConfirm: function () {
-                    var data = {
-                        "id": $("#suite_list").serializeJSON(),
+                    // 构建新格式的请求数据
+                    var requestData = {
                         "env_name": $('#env_name').val(),
                         "type": type,
-                        'report_name': $('#report_name').val()
+                        "report_name": $('#report_name').val(),
+                        "sync_execute": true  // 默认同步执行以获取即时反馈
                     };
-                    if (mode !== 'batch') {
-                        data["id"] = mode;
-                    }
-                    if ($('#mode').val() === 'true') {
-                        if (mode === 'batch') {
-                            var json2map = JSON.stringify(data['id']);
-                            var obj = JSON.parse(json2map);
-                            obj['env_name'] = data['env_name'];
-                            obj['type'] = data['type'];
-                            post('/api/run_batch_test/', obj);
-                        } else {
-                            post('/api/run_test/', data);
-                        }
-                    } else {
+
+                    if (mode === 'batch') {
+                        // 批量执行：提取选中的套件
+                        var testItems = [];
+                        $("input[name^='suite']:checked").each(function() {
+                            var suiteId = $(this).val();
+                            testItems.push("suite_" + suiteId + "=" + suiteId);
+                        });
+                        requestData.test_items = testItems;
+
                         $.ajax({
-                            type: 'post',
-                            url: url,
-                            data: JSON.stringify(data),
+                            type: 'POST',
+                            url: '/api/run_batch_test/',
+                            data: JSON.stringify(requestData),
                             contentType: "application/json",
-                            success: function (data) {
-                                myAlert(data);
+                            success: function (response) {
+                                handleAjaxResponse(response, function(data) {
+                                    // 成功回调，可以刷新页面或更新UI
+                                    if (data && data.data && data.data.report_id) {
+                                        // 可选：自动跳转到报告列表
+                                        // window.location.href = '/api/report_list/1/';
+                                    }
+                                });
                             },
-                            error: function () {
-                                myAlert('Sorry，服务器可能开小差啦, 请重试!');
+                            error: function (xhr, status, error) {
+                                var errorMsg = '测试执行失败';
+                                try {
+                                    var errorResponse = JSON.parse(xhr.responseText);
+                                    if (errorResponse.message) {
+                                        errorMsg = errorResponse.message;
+                                    }
+                                } catch (e) {
+                                    // 如果返回的是HTML错误页面
+                                    if (xhr.status === 302 || xhr.status === 403) {
+                                        errorMsg = '会话已过期，请重新登录';
+                                        window.location.href = '/api/login/';
+                                    } else {
+                                        errorMsg = xhr.responseText || '服务器错误';
+                                    }
+                                }
+                                myAlert('执行失败: ' + errorMsg, 'error');
+                            }
+                        });
+                    } else {
+                        // 单个测试执行
+                        requestData.id = mode;  // 使用id而不是test_items
+
+                        $.ajax({
+                            type: 'POST',
+                            url: '/api/run_test/',
+                            data: JSON.stringify(requestData),
+                            contentType: "application/json",
+                            success: function (response) {
+                                handleAjaxResponse(response);
+                            },
+                            error: function (xhr, status, error) {
+                                var errorMsg = '测试执行失败';
+                                try {
+                                    var errorResponse = JSON.parse(xhr.responseText);
+                                    if (errorResponse.message) {
+                                        errorMsg = errorResponse.message;
+                                    }
+                                } catch (e) {
+                                    if (xhr.status === 302 || xhr.status === 403) {
+                                        errorMsg = '会话已过期，请重新登录';
+                                        window.location.href = '/api/login/';
+                                    } else {
+                                        errorMsg = xhr.responseText || '服务器错误';
+                                    }
+                                }
+                                myAlert('执行失败: ' + errorMsg, 'error');
                             }
                         });
                     }

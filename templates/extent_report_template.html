@@ -60,6 +60,11 @@
         <!-- nav-right -->
         <ul id='nav-mobile' class='right hide-on-med-and-down nav-right'>
             <li>
+                <a href='/api/report_list/1/' class='waves-effect waves-light'>
+                    <i class='material-icons left'>arrow_back</i>返回列表
+                </a>
+            </li>
+            <li>
                 <a href='#!'>
                     <span class='label suite-start-time blue darken-3'>{{ time.start_datetime }}</span>
                 </a>
@@ -285,126 +290,78 @@
                                         <span class='category label white-text'>{{ record.name }}</span>
                                     </div>
                                     <div class='node-steps'>
-                                        <table class='bordered table-results'>
-                                            <thead>
-                                            <tr>
-                                                <th>Status</th>
-                                                <th>Params</th>
-                                                <th>Details</th>
-                                            </tr>
-                                            </thead>
-                                            <tbody>
-                                            <tr class='info' status='info'>
-                                                <td class='status info' title='info' alt='info'><i
-                                                        class='material-icons'>low_priority</i></td>
-                                                <td class='timestamp'>url</td>
-                                                <td class='step-details'>{{ record.meta_data.request.url }}</td>
-                                            </tr>
-                                            <tr class='info' status='info'>
-                                                <td class='status info' title='info' alt='info'><i
-                                                        class='material-icons'>low_priority</i></td>
-                                                <td class='timestamp'>method</td>
-                                                <td class='step-details'>{{ record.meta_data.request.method }}</td>
-                                            </tr>
-                                            <tr class='info' status='info'>
-                                                <td class='status info' title='info' alt='info'><i
-                                                        class='material-icons'>low_priority</i></td>
-                                                <td class='timestamp'>status_code</td>
-                                                <td class='step-details'>{{ record.meta_data.response.status_code }}</td>
-                                            </tr>
-                                            {% for key, value in record.meta_data.request.items() %}
-                                                {% if key != 'url' and key != 'method' and key != 'start_timestamp' %}
-                                                    <tr class='log' status='debug'>
-                                                        <td class='status debug' title='debug' alt='debug'><i
-                                                                class='material-icons'>low_priority</i></td>
-                                                        <td class='timestamp'>{{ key }}</td>
-                                                        <td class='step-details'>
-                                                            {% if key == "headers" %}
-                                                                {% for header_key, header_value in record.meta_data.request.headers.items() %}
-                                                                    <div>
-                                                                        <strong>{{ header_key }}</strong>: {{ header_value }}
-                                                                    </div>
-                                                                {% endfor %}
+                                        <!-- 使用折叠面板展示不同类型的信息 -->
+                                        <ul class='collapsible' data-collapsible='accordion'>
+                                            <!-- 请求信息 -->
+                                            <li>
+                                                <div class='collapsible-header active'>
+                                                    <i class='material-icons'>send</i>
+                                                    请求信息
+                                                    {% if record.meta_data.request.url != 'N/A' %}
+                                                        <span class='right'>
+                                                            <span class='status {% if record.status == "success" %}pass{% else %}fail{% endif %}'>{{ record.meta_data.request.method }}</span>
+                                                            <span class='url' style='margin-left: 10px; color: #666;'>{{ record.meta_data.request.url }}</span>
+                                                        </span>
+                                                    {% endif %}
+                                                </div>
+                                                <div class='collapsible-body' style='display: block;'>
+                                                    <pre class='json-viewer' style='background: #f8f9fa; padding: 15px; border-radius: 4px; overflow-x: auto; font-size: 12px;'>{{ record.meta_data.request | tojson(indent=2) }}</pre>
+                                                </div>
+                                            </li>
+
+                                            <!-- 响应信息 -->
+                                            <li>
+                                                <div class='collapsible-header'>
+                                                    <i class='material-icons'>reply</i>
+                                                    响应信息
+                                                    {% if record.meta_data.response.status_code != 'N/A' %}
+                                                        <span class='right'>
+                                                            {% if record.status == 'success' %}
+                                                                <span class='status pass'>{{ record.meta_data.response.status_code }}</span>
                                                             {% else %}
-                                                                {{ value }}
+                                                                <span class='status fail'>{{ record.meta_data.response.status_code }}</span>
                                                             {% endif %}
-                                                        </td>
+                                                            <span class='time' style='margin-left: 10px; color: #666;'>{{ record.meta_data.response.response_time_ms }} ms</span>
+                                                        </span>
+                                                    {% endif %}
+                                                </div>
+                                                <div class='collapsible-body'>
+                                                    <pre class='json-viewer' style='background: #f8f9fa; padding: 15px; border-radius: 4px; overflow-x: auto; font-size: 12px;'>{{ record.meta_data.response | tojson(indent=2) }}</pre>
+                                                </div>
+                                            </li>
 
-                                                    </tr>
-                                                {% endif %}
-                                            {% endfor %}
-
-                                            {% for key, value in record.meta_data.response.items() %}
-                                                {% if key != "content" and key != "json" and key != "elapsed_ms" and key != "response_time_ms" and key != "content_size" and key != "content_type" and key != "status_code" and key != "reason" and key != "ok" and key != "encoding" and key != "url" %}
-                                                    <tr class='log' status='debug'>
-                                                        <td class='status debug' title='debug' alt='debug'><i
-                                                                class='material-icons'>low_priority</i></td>
-                                                        <td class='timestamp'>{{ key }}</td>
-                                                        <td class='step-details'>
-                                                            {% if key == "headers" %}
-                                                                {% for header_key, header_value in record.meta_data.response.headers.items() %}
-                                                                    <div>
-                                                                        <strong>{{ header_key }}</strong>: {{ header_value }}
-                                                                    </div>
-                                                                {% endfor %}
-                                                            {% elif key == "text" %}
-                                                                {% if  record.meta_data.response.content_type == 'image' %}
-                                                                    <img src="{{ record.meta_data.response.content }}"/>
-                                                                {% else %}
-                                                                    <pre>{{ record.meta_data.response.text }}</pre>
-                                                                {% endif %}
-                                                            {% else %}
-                                                                {{ value }}
-                                                            {% endif %}
-                                                        </td>
-                                                    </tr>
-                                                {% endif %}
-                                            {% endfor %}
-
-                                            <tr class='log' status='pass'>
-                                                <td class='status pass' title='pass' alt='pass'><i
-                                                        class='material-icons'>low_priority</i></td>
-                                                <td class='timestamp'>Validators</td>
-                                                <td class='step-details'>
-                                                    {% for validator in record.meta_data.validators %}
-                                                        <div>
-                                                            <strong>{{ validator.comparator }}:</strong>[ {{ validator.expect }}
-                                                            ,&nbsp;&nbsp;{{ validator.check_value }} ]
-                                                        </div>
-                                                    {% endfor %}
-                                                </td>
-                                            </tr>
-
-                                            <tr class='info' status='info'>
-                                                <td class='status info' title='info' alt='info'><i
-                                                        class='material-icons'>low_priority</i></td>
-                                                <td class='timestamp'>Statistics</td>
-                                                <td class='step-details'>
-                                                    <div>
-                                                        content_size(bytes): {{ record.meta_data.response.content_size }}
-                                                    </div>
-                                                    <div>
-                                                        response_time(ms): {{ record.meta_data.response.response_time_ms }}
-                                                    </div>
-                                                    <div>
-                                                        elapsed(ms): {{ record.meta_data.response.elapsed_ms }}
-                                                    </div>
-                                                </td>
-                                            </tr>
-
-
+                                            <!-- 完整日志 -->
+                                            <li>
+                                                <div class='collapsible-header'>
+                                                    <i class='material-icons'>code</i>
+                                                    完整执行日志
+                                                    <button class='btn btn-small btn-flat right' style='margin-right: 10px;'
+                                                            onclick='copyJsonLog(this)'>
+                                                        <i class='material-icons tiny'>content_copy</i>
+                                                        复制
+                                                    </button>
+                                                </div>
+                                                <div class='collapsible-body'>
+                                                    {% if record.full_log %}
+                                                        <pre class='json-viewer' style='background: #f5f5f5; padding: 15px; border-radius: 4px; overflow-x: auto; font-size: 12px; max-height: 400px; overflow-y: auto;'>{{ record.full_log | tojson(indent=2) }}</pre>
+                                                    {% else %}
+                                                        <div style='color: #999; padding: 20px; text-align: center;'>无完整日志数据</div>
+                                                    {% endif %}
+                                                </div>
+                                            </li>
                                             {% if record.attachment %}
-                                                <tr class='log' status='fail'>
-                                                    <td class='status fail' title='fail' alt='fail'><i
-                                                            class='material-icons'>cancel</i></td>
-                                                    <td class='timestamp'>exception:</td>
-                                                    <td class='step-details'>
-                                                        <pre>{{ record.attachment }}</pre>
-                                                    </td>
-                                                </tr>
+                                            <!-- 异常信息 -->
+                                            <li>
+                                                <div class='collapsible-header'>
+                                                    <i class='material-icons error'>error</i>
+                                                    异常信息
+                                                </div>
+                                                <div class='collapsible-body'>
+                                                    <pre style='background: #fff3e0; padding: 15px; border-radius: 4px; color: #e65100;'>{{ record.attachment }}</pre>
+                                                </div>
+                                            </li>
                                             {% endif %}
-                                            </tbody>
-                                        </table>
+                                        </ul>
                                     </div>
                                 </div>
                                 </li>
@@ -731,6 +688,53 @@
 
     document.getElementById('pass_suites').innerHTML = "<span class='strong'>" + test_suite_success + "</span> suite(s) passed";//找到id为'myId'的标签内插入html变量的值
     document.getElementById('fail_suites').innerText = {{ details|length }} -test_suite_success;//找到id为'myId'的标签替换它的内容为html的值
+
+    // 展开/收起 JSON 日志
+    function toggleJsonLog(button) {
+        const content = button.closest('td').querySelector('.json-log-content');
+        const icon = button.querySelector('i');
+
+        if (content.style.display === 'none') {
+            content.style.display = 'block';
+            icon.textContent = 'expand_less';
+            button.lastChild.textContent = ' 收起';
+        } else {
+            content.style.display = 'none';
+            icon.textContent = 'expand_more';
+            button.lastChild.textContent = ' 展开';
+        }
+    }
+
+    // 复制 JSON 日志到剪贴板
+    function copyJsonLog(button) {
+        // 获取折叠面板中的内容
+        const collapsibleBody = button.closest('.collapsible-header').nextElementSibling;
+        const jsonContent = collapsibleBody.querySelector('pre').textContent;
+
+        // 创建临时文本区域
+        const textarea = document.createElement('textarea');
+        textarea.value = jsonContent;
+        document.body.appendChild(textarea);
+        textarea.select();
+
+        try {
+            document.execCommand('copy');
+            // 显示复制成功提示
+            const originalText = button.innerHTML;
+            button.innerHTML = '<i class="material-icons tiny">check</i> 已复制';
+            button.style.color = '#4caf50';
+
+            setTimeout(() => {
+                button.innerHTML = originalText;
+                button.style.color = '';
+            }, 2000);
+        } catch (err) {
+            console.error('复制失败:', err);
+        }
+
+        // 移除临时文本区域
+        document.body.removeChild(textarea);
+    }
 
 </script>
 

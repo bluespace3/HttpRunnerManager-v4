@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}新增项目{% endblock %}
-{% load staticfiles %}
+{% load static %}
 {% block content %}
 
     <div class=" admin-content">
@@ -18,7 +18,7 @@
                             <input type="text" class="form-control" id="project_name"
                                    aria-describedby="inputSuccess3Status" name="project_name" placeholder="请输入项目名称"
                                    value="">
-                            <span class="glyphicon glyphicon-th-large form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-th-large form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
                     <div class="form-group  has-feedback">
@@ -26,7 +26,7 @@
                         <div class="col-md-5">
                             <input type="text" class="form-control" id="responsible_name" name="responsible_name"
                                    aria-describedby="inputSuccess3Status" placeholder="请指定项目负责人" value="">
-                            <span class="glyphicon glyphicon-user form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-user form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
 
@@ -35,7 +35,7 @@
                         <div class="col-md-5">
                             <input type="text" class="form-control" id="test_user" name="test_user"
                                    aria-describedby="inputSuccess3Status" placeholder="请输入参与的测试人员" value="">
-                            <span class="glyphicon glyphicon-user form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-user form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
 
@@ -44,7 +44,7 @@
                         <div class="col-md-5">
                             <input type="text" class="form-control" id="dev_user" name="dev_user"
                                    aria-describedby="inputSuccess3Status" placeholder="请输入项目参与的研发人员" value="">
-                            <span class="glyphicon glyphicon-user form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-user form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
 
@@ -53,7 +53,7 @@
                         <div class="col-md-5">
                             <input type="text" class="form-control" id="publish_app" name="publish_app"
                                    aria-describedby="inputSuccess3Status" placeholder="请输入发布的应用" value="">
-                            <span class="glyphicon glyphicon-upload form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-upload form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
 
@@ -62,7 +62,7 @@
                         <div class="col-md-5">
                             <textarea type="text" rows="3" class="form-control" id="simple_desc" name="simple_desc"
                                       aria-describedby="inputSuccess3Status" placeholder="项目简单概述"></textarea>
-                            <span class="glyphicon glyphicon-paperclip form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-paperclip form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
 
@@ -71,7 +71,7 @@
                         <div class="col-md-5">
                             <textarea type="text" rows="3" class="form-control" id="other_desc" name="other_desc"
                                       aria-describedby="inputSuccess3Status" placeholder="项目其他相关信息描述"></textarea>
-                            <span class="glyphicon glyphicon-paperclip form-control-feedback" aria-hidden="true"></span>
+                            <span class="fa fa-paperclip form-control-feedback" aria-hidden="true"></span>
                         </div>
                     </div>
                     <div class="am-form-group am-cf">

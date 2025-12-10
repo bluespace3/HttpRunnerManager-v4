@@ -14,13 +14,12 @@ from __future__ import absolute_import, unicode_literals
 import os
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
-import djcelery
 from django.conf.global_settings import SESSION_COOKIE_AGE
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/1.11/howto/deployment/checklist/
+# See https://docs.djangoproject.com/en/3.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = '=w+1if4no=o&6!la#5j)3wsu%k@$)6bf+@3=i0h!5)h9h)$*s7'
@@ -41,7 +40,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'ApiManager',
-    'djcelery',
+    'django_celery_beat',
 ]
 
 MIDDLEWARE = [
@@ -52,8 +51,10 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'ApiManager.middleware.CompatibleWebSocketMiddleware',
 ]
 
+# 兼容dwebsocket的旧版MIDDLEWARE_CLASSES设置
 MIDDLEWARE_CLASSES = [
     'dwebsocket.middleware.WebSocketMiddleware'
 ]
@@ -80,7 +81,7 @@ WSGI_APPLICATION = 'HttpRunnerManager.wsgi.application'
 
 
 # Password validation
-# https://docs.djangoproject.com/en/1.11/ref/settings/#auth-password-validators
+# https://docs.djangoproject.com/en/3.2/ref/settings/#auth-password-validators
 
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -98,7 +99,7 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 # Internationalization
-# https://docs.djangoproject.com/en/1.11/topics/i18n/
+# https://docs.djangoproject.com/en/3.2/topics/i18n/
 
 LANGUAGE_CODE = 'zh-Hans'
 
@@ -111,34 +112,53 @@ USE_L10N = True
 USE_TZ = False
 
 # Static files (CSS, JavaScript, Images)
-# https://docs.djangoproject.com/en/1.11/howto/static-files/
+# https://docs.djangoproject.com/en/3.2/howto/static-files/
+
+# Database SSL options helper
+def get_database_ssl_options():
+    """获取数据库SSL选项，仅在证书文件存在时包含证书路径"""
+    ssl_options = {
+        'sslmode': 'require',
+        'channel_binding': 'require',
+    }
+
+    # 检查证书文件是否存在，仅在存在时添加到配置中
+    cert_files = {
+        'sslcert': os.path.join(BASE_DIR, 'certs', 'client-cert.pem'),
+        'sslkey': os.path.join(BASE_DIR, 'certs', 'client-key.pem'),
+        'sslrootcert': os.path.join(BASE_DIR, 'certs', 'ca-cert.pem'),
+    }
+
+    for key, path in cert_files.items():
+        if os.path.exists(path):
+            ssl_options[key] = path
+
+    return ssl_options
 
 if DEBUG:
     DATABASES = {
         'default': {
-            'ENGINE': 'django.db.backends.mysql',
-            'NAME': 'HttpRunner',  # 新建数据库名
-            'USER': 'root',  # 数据库登录名
-            'PASSWORD': 'Hst888888',  # 数据库登录密码
-            'HOST': '192.168.91.45',  # 数据库所在服务器ip地址
-            'PORT': '3306',  # 监听端口 默认3306即可
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
         }
     }
     STATICFILES_DIRS = (
         os.path.join(BASE_DIR, 'static'),  # 静态文件额外目录
     )
+    STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 else:
     DATABASES = {
         'default': {
-            'ENGINE': 'django.db.backends.mysql',
-            'NAME': 'HttpRunner',  # 新建数据库名
-            'USER': 'root',  # 数据库登录名
-            'PASSWORD': 'Hst888888',  # 数据库登录密码
-            'HOST': '192.168.91.45',  # 数据库所在服务器ip地址
-            'PORT': '3306',  # 监听端口 默认3306即可
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': 'neondb',
+            'USER': 'neondb_owner',
+            'PASSWORD': 'npg_ZOmlzpR09VKx',
+            'HOST': 'ep-dark-lab-a1wrkywp-pooler.ap-southeast-1.aws.neon.tech',
+            'PORT': '5432',
+            'OPTIONS': get_database_ssl_options(),
         }
     }
-    STATIC_ROOT = os.path.join(BASE_DIR, 'static')
+    STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 
 STATIC_URL = '/static/'
 
@@ -149,19 +169,21 @@ STATICFILES_FINDERS = (
 
 SESSION_COOKIE_AGE = 300 * 60
 
-djcelery.setup_loader()
-CELERY_ENABLE_UTC = True
-CELERY_TIMEZONE = 'Asia/Shanghai'
-BROKER_URL = 'amqp://dev:zwc123@192.168.91.45:5672//' if DEBUG else 'amqp://dev:zwc123@192.168.91.45:5672//'
-CELERYBEAT_SCHEDULER = 'djcelery.schedulers.DatabaseScheduler'
-CELERY_RESULT_BACKEND = 'djcelery.backends.database:DatabaseBackend'
+# Celery Configuration
+# 临时使用内存队列，但保持异步执行
+CELERY_BROKER_URL = 'memory://'
+CELERY_RESULT_BACKEND = 'cache+memory://'
+# 重要：不要设置为同步执行，否则会影响正常流程
+# CELERY_TASK_ALWAYS_EAGER = False  # 这是默认值，不需要显式设置
 CELERY_ACCEPT_CONTENT = ['application/json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = 'Asia/Shanghai'
+CELERY_ENABLE_UTC = True
 
-CELERY_TASK_RESULT_EXPIRES = 7200  # celery任务执行结果的超时时间，
-CELERYD_CONCURRENCY = 1 if DEBUG else 10 # celery worker的并发数 也是命令行-c指定的数目 根据服务器配置实际更改 一般25即可
-CELERYD_MAX_TASKS_PER_CHILD = 100  # 每个worker执行了多少任务就会死掉，我建议数量可以大一些，比如200
+CELERY_TASK_RESULT_EXPIRES = 7200  # celery任务执行结果的超时时间
+CELERY_WORKER_CONCURRENCY = 1 if DEBUG else 10  # celery worker的并发数
+CELERY_WORKER_MAX_TASKS_PER_CHILD = 100  # 每个worker执行了多少任务就会重启
 
 
 EMAIL_SEND_USERNAME = 'quanwang.yin@hstong.com'  # 定时任务报告发送邮箱，支持163,qq,sina,企业qq邮箱等，注意需要开通smtp服务
@@ -169,7 +191,7 @@ EMAIL_SEND_PASSWORD = 'TANGxinbing135!'     # 邮箱密码
 
 LOGGING = {
     'version': 1,
-    'disable_existing_loggers': True,
+    'disable_existing_loggers': False,  # 改为False，不禁用现有logger
     'formatters': {
         'standard': {
             'format': '%(asctime)s [%(name)s:%(lineno)d] [%(module)s:%(funcName)s] [%(levelname)s]- %(message)s'}
@@ -214,28 +236,33 @@ LOGGING = {
         },
     },
     'loggers': {
+        '': {  # root logger - 捕获所有日志
+            'handlers': ['console', 'default'],
+            'level': 'DEBUG',
+            'propagate': False
+        },
         'django': {
             'handlers': ['default', 'console'],
             'level': 'INFO',
-            'propagate': True
-        },
-        'HttpRunnerManager.app': {
-            'handlers': ['default', 'console'],
-            'level': 'DEBUG',
-            'propagate': True
+            'propagate': False  # 防止重复
         },
         'django.request': {
             'handlers': ['request_handler'],
             'level': 'DEBUG',
-            'propagate': True
+            'propagate': False  # 防止重复
         },
         'HttpRunnerManager': {
             'handlers': ['scprits_handler', 'console'],
             'level': 'DEBUG',
-            'propagate': True
+            'propagate': False  # 防止重复
         },
         'scripts': {
             'handlers': ['scprits_handler', 'console'],
+            'level': 'DEBUG',
+            'propagate': True
+        },
+        'httprunner': {  # HttpRunner的日志
+            'handlers': ['console', 'default'],
             'level': 'DEBUG',
             'propagate': True
         },

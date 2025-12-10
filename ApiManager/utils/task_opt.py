@@ -1,6 +1,6 @@
 import json
 
-from djcelery import models as celery_models
+from django_celery_beat import models as celery_models
 
 
 def create_task(name, task, task_args, crontab_time, desc):
@@ -13,18 +13,32 @@ def create_task(name, task, task_args, crontab_time, desc):
     :param desc: 定时任务描述
     :return: ok
     '''
-    # task任务， created是否定时创建
-    task, created = celery_models.PeriodicTask.objects.get_or_create(name=name, task=task)
-    # 获取 crontab
+    # 获取或创建 crontab
     crontab = celery_models.CrontabSchedule.objects.filter(**crontab_time).first()
     if crontab is None:
         # 如果没有就创建，有的话就继续复用之前的crontab
         crontab = celery_models.CrontabSchedule.objects.create(**crontab_time)
-    task.crontab = crontab  # 设置crontab
-    task.enabled = True  # 开启task
-    task.kwargs = json.dumps(task_args, ensure_ascii=False)  # 传入task参数
-    task.description = desc
-    task.save()
+
+    # 创建或更新 PeriodicTask with crontab already set
+    task_obj, created = celery_models.PeriodicTask.objects.get_or_create(
+        name=name,
+        task=task,
+        defaults={
+            'crontab': crontab,
+            'enabled': True,
+            'kwargs': json.dumps(task_args, ensure_ascii=False),
+            'description': desc
+        }
+    )
+
+    if not created:
+        # If task already exists, update it
+        task_obj.crontab = crontab
+        task_obj.enabled = True
+        task_obj.kwargs = json.dumps(task_args, ensure_ascii=False)
+        task_obj.description = desc
+        task_obj.save()
+
     return 'ok'
 
 

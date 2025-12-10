@@ -312,8 +312,13 @@ function config_ajax(type) {
 }
 
 /*提示 弹出*/
-function myAlert(data) {
-    $('#my-alert_print').text(data);
+function myAlert(data, type) {
+    // 判断是否包含HTML标签，如果有则使用html()方法，否则使用text()方法
+    if (typeof data === 'string' && data.indexOf('<') !== -1 && data.indexOf('>') !== -1) {
+        $('#my-alert_print').html(data);
+    } else {
+        $('#my-alert_print').text(data);
+    }
     $('#my-alert').modal({
         relatedTarget: this
     });

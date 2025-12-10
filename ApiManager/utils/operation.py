@@ -1,4 +1,5 @@
 import datetime
+import json
 import logging
 import os
 
@@ -260,11 +261,11 @@ def env_data_logic(**kwargs):
         return 'ok'
     index = kwargs.pop('index')
     env_name = kwargs.get('env_name')
-    if env_name is '':
+    if env_name == '':
         return '环境名称不可为空'
-    elif kwargs.get('base_url') is '':
+    elif kwargs.get('base_url') == '':
         return '请求地址不可为空'
-    elif kwargs.get('simple_desc') is '':
+    elif kwargs.get('simple_desc') == '':
         return '请添加环境描述'
 
     if index == 'add':
@@ -428,33 +429,712 @@ def copy_suite_data(id, name):
     return 'ok'
 
 
-def add_test_reports(runner, report_name=None):
+def add_test_reports(summary_data, report_name=None):
     """
     定时任务或者异步执行报告信息落地
-    :param start_at: time: 开始时间
+    :param summary_data: dict: HttpRunner v4 summary data
     :param report_name: str: 报告名称，为空默认时间戳命名
-    :param kwargs: dict: 报告结果值
-    :return:
+    :return: str: report file path
     """
-    time_stamp = int(runner.summary["time"]["start_at"])
-    runner.summary['time']['start_datetime'] = datetime.datetime.fromtimestamp(time_stamp).strftime('%Y-%m-%d %H:%M:%S')
-    report_name = report_name if report_name else runner.summary['time']['start_datetime']
-    runner.summary['html_report_name'] = report_name
+    import json
+    import logging
+    import datetime
+    import time
+    from jinja2 import Environment, FileSystemLoader
 
-    report_path = os.path.join(os.getcwd(), "reports{}{}.html".format(separator, int(runner.summary['time']['start_at'])))
-    runner.gen_html_report(html_report_template=os.path.join(os.getcwd(), "templates{}extent_report_template.html".format(separator)))
+    logger = logging.getLogger('HttpRunnerManager')
 
-    with open(report_path, encoding='utf-8') as stream:
-        reports = stream.read()
+    # 添加调用计数器
+    if not hasattr(add_test_reports, 'call_count'):
+        add_test_reports.call_count = 0
+    add_test_reports.call_count += 1
+
+    # 添加调用栈追踪
+    import traceback
+    call_stack = traceback.extract_stack()
+    caller_info = call_stack[-2] if len(call_stack) > 1 else None
+    caller_file = caller_info.filename if caller_info else 'unknown'
+    caller_line = caller_info.lineno if caller_info else 0
+
+    # 只记录关键信息，避免日志洪水
+    logger.info(f"[{add_test_reports.call_count}] add_test_reports from {os.path.basename(caller_file)}:{caller_line}")
+    logger.info(f"[{add_test_reports.call_count}] keys: {list(summary_data.keys())}, success: {summary_data.get('success', 'N/A')}")
+
+    # Extract time information - handle both HttpRunner and pytest-json-report formats
+    if "time" in summary_data and "start_at" in summary_data["time"]:
+        # HttpRunner native format
+        time_stamp = int(summary_data["time"]["start_at"])
+    elif "created" in summary_data:
+        # pytest-json-report format
+        time_stamp = int(summary_data["created"])
+    else:
+        # Fallback to current time
+        time_stamp = int(time.time())
+
+    start_datetime = datetime.datetime.fromtimestamp(time_stamp).strftime('%Y-%m-%d %H:%M:%S')
+
+    # Use provided report_name or generate a meaningful default name
+    if not report_name:
+        # Generate report name based on test details
+        test_names = []
+        for detail in summary_data.get('details', []):
+            test_names.append(detail.get('name', 'Test'))
+        if len(test_names) == 1:
+            report_name = test_names[0]
+        elif len(test_names) > 1:
+            report_name = f"Batch_Test_{len(test_names)}_cases"
+        else:
+            report_name = start_datetime
+
+    # Generate HTML report using template with unique filename
+    import time
+    import re
+    unique_timestamp = int(time.time())
+
+    # 确保报告名称不包含Windows文件名不支持的字符
+    safe_report_name = re.sub(r'[<>:"/\\|?*]', '_', report_name.replace(' ', '_'))
+    report_path = os.path.join(os.getcwd(), "reports{}{}_{}.html".format(separator, safe_report_name, unique_timestamp))
+
+    # Extract detailed test information from pytest-json-report format
+    # First, collect all test cases
+    test_cases = []
+    if 'tests' in summary_data:
+        # Convert pytest tests to the format expected by the template
+        for test in summary_data['tests']:
+            # Extract test name from nodeid
+            nodeid = test.get('nodeid', '')
+            outcome = test.get('outcome', 'unknown')
+            call_info = test.get('call', {})
+            duration = call_info.get('duration', 0)
+
+            # Extract test name and case info
+            if 'TestCase' in nodeid:
+                # Format: suite/.../TestCase登陆商品查询::test_start
+                parts = nodeid.split('::')
+                if len(parts) >= 2:
+                    testcase_part = parts[0]
+                    test_name = testcase_part.split('/')[-1]  # Get filename
+                    if test_name.endswith('_test.py'):
+                        test_name = test_name[:-8]  # Remove '_test.py'
+                    # Extract case name from TestCase
+                    case_name = parts[0].split('TestCase')[-1].split('::')[0] if 'TestCase' in parts[0] else test_name
+            else:
+                test_name = nodeid.split('::')[-1] if '::' in nodeid else nodeid
+                case_name = test_name
+
+            # Determine test status
+            if outcome == 'passed':
+                status = 'success'
+            elif outcome == 'failed':
+                status = 'failure'
+            elif outcome == 'error':
+                status = 'error'
+            elif outcome == 'skipped':
+                status = 'skipped'
+            else:
+                status = 'unknown'
+
+            # Initialize step records
+            step_records = []
+
+            # Extract detailed information from stdout
+            stdout = call_info.get('stdout', '')
+
+            if stdout:
+                # Parse stdout for step information and request/response data
+                lines = stdout.split('\n')
+                current_step = None
+
+                for i, line in enumerate(lines):
+                    clean_line = line.replace('\x1b[0m', '').replace('\x1b[1m', '').replace('\x1b[32m', '').replace('\x1b[31m', '')
+
+                    # Detect step begin
+                    if 'run step begin:' in clean_line:
+                        # Save previous step if exists
+                        if current_step:
+                            step_records.append(current_step)
+
+                        # Extract step name
+                        step_name = clean_line.split('run step begin:')[1].strip().split(' >>>>>>')[0]
+                        current_step = {
+                            'name': step_name,
+                            'status': status,
+                            'request': {
+                                'url': 'N/A',
+                                'method': 'N/A',
+                                'headers': {},
+                                'json': {},
+                                'body': {}
+                            },
+                            'response': {
+                                'status_code': 'N/A',
+                                'headers': {},
+                                'body': '',
+                                'response_time_ms': 0
+                            }
+                        }
+
+                    # Parse request details
+                    elif clean_line.strip().startswith('url:') and current_step:
+                        url_value = clean_line.split('url:')[1].strip()
+                        current_step['request']['url'] = url_value
+
+                    elif clean_line.strip().startswith('method:') and current_step:
+                        method_value = clean_line.split('method:')[1].strip()
+                        current_step['request']['method'] = method_value
+
+                    elif clean_line.strip().startswith('headers:') and current_step:
+                        # Parse headers (next line contains the dict)
+                        if i + 1 < len(lines):
+                            headers_line = lines[i + 1].strip()
+                            if headers_line.startswith('{'):
+                                try:
+                                    import json as json_module
+                                    current_step['request']['headers'] = json_module.loads(headers_line)
+                                except:
+                                    pass
+
+                    elif clean_line.strip().startswith('json:') and current_step:
+                        # Parse JSON body (next lines contain the json)
+                        json_lines = []
+                        for j in range(i + 1, min(i + 20, len(lines))):
+                            if lines[j].strip() and not lines[j].startswith('2025-'):
+                                json_lines.append(lines[j].strip())
+                            if '}' in lines[j]:
+                                break
+                        if json_lines:
+                            try:
+                                import json as json_module
+                                json_str = '\n'.join(json_lines)
+                                current_step['request']['json'] = json_module.loads(json_str)
+                                current_step['request']['body'] = json_module.loads(json_str)
+                            except:
+                                current_step['request']['json'] = '\n'.join(json_lines)
+                                current_step['request']['body'] = '\n'.join(json_lines)
+
+                    # Parse response details
+                    elif 'status_code:' in clean_line and current_step:
+                        # Extract from: status_code: 200, response_time(ms): 153.31 ms
+                        parts = clean_line.split(',')
+                        for part in parts:
+                            if 'status_code:' in part:
+                                status_code = part.split('status_code:')[1].strip()
+                                current_step['response']['status_code'] = int(status_code) if status_code.isdigit() else status_code
+                            elif 'response_time(ms):' in part:
+                                time_str = part.split('response_time(ms):')[1].strip().replace(' ms', '')
+                                try:
+                                    current_step['response']['response_time_ms'] = float(time_str)
+                                except:
+                                    pass
+
+                    elif clean_line.strip().startswith('headers:') and 'response details' in lines[max(0, i-2):i]:
+                        # Parse response headers
+                        if i + 1 < len(lines):
+                            headers_line = lines[i + 1].strip()
+                            if headers_line.startswith('{'):
+                                try:
+                                    import json as json_module
+                                    current_step['response']['headers'] = json_module.loads(headers_line)
+                                except:
+                                    pass
+
+                    elif clean_line.strip().startswith('body:') and 'response details' in lines[max(0, i-2):i]:
+                        # Parse response body
+                        body_lines = []
+                        for j in range(i + 1, len(lines)):
+                            if lines[j].strip() and not lines[j].startswith('2025-'):
+                                body_lines.append(lines[j])
+                            else:
+                                break
+                        if body_lines:
+                            try:
+                                import json as json_module
+                                body_str = '\n'.join(body_lines)
+                                current_step['response']['body'] = json_module.loads(body_str)
+                            except:
+                                current_step['response']['body'] = '\n'.join(body_lines)
+
+                # Don't forget the last step
+                if current_step:
+                    # Store full log content for this step
+                    current_step['full_log_content'] = '\n'.join(lines)
+                    step_records.append(current_step)
+
+            # If no steps were extracted but we have test info, create a default record
+            if not step_records:
+                step_records = [{
+                    'name': case_name,
+                    'status': status,
+                    'request': {
+                        'url': 'N/A',
+                        'method': 'N/A',
+                        'headers': {},
+                        'json': {},
+                        'body': {}
+                    },
+                    'response': {
+                        'status_code': 'N/A' if status == 'success' else '0',
+                        'headers': {},
+                        'body': '',
+                        'response_time_ms': duration * 1000 if duration else 0
+                    },
+                    'full_log_content': stdout
+                }]
+
+            # Extract suite name and base_url
+            suite_name = 'Test Suite'
+            base_url = 'N/A'
+
+            try:
+                # Extract suite name from nodeid
+                if '::' in nodeid:
+                    test_path = nodeid.split('::')[0]
+                    path_parts = test_path.split('/')
+
+                    # Try to extract timestamp and project/module info
+                    if len(path_parts) >= 4 and path_parts[0] == 'suite':
+                        # Format: suite/timestamp/project/module/test.py
+                        timestamp = path_parts[1]
+                        project = path_parts[2] if len(path_parts) > 2 else 'Default'
+                        module = path_parts[3] if len(path_parts) > 3 else 'Default'
+
+                        # 从文件名中提取原始套件名称
+                        filename = path_parts[-1]  # e.g., '登陆场景_case_3_登陆13_test.py'
+                        if '_case_' in filename:
+                            # 提取套件名称部分（去掉_case_及后面的内容）
+                            original_suite = filename.split('_case_')[0]
+                            suite_name = f"{project}_{module}_{original_suite}"
+                        else:
+                            suite_name = f"{project}_{module}_{test_name}"
+
+                        # Try to find a YAML file to get base_url
+                        yaml_pattern = os.path.join(os.getcwd(), 'suite', timestamp, '**', '*.yml')
+                        import glob
+                        yaml_files = glob.glob(yaml_pattern, recursive=True)
+                        if yaml_files:
+                            import yaml
+                            with open(yaml_files[0], 'r', encoding='utf-8') as f:
+                                yaml_data = yaml.safe_load(f)
+                                base_url = yaml_data.get('config', {}).get('base_url', 'N/A')
+                    else:
+                        # Fallback: use filename as suite name
+                        suite_name = test_name
+            except Exception as e:
+                logger.error(f"Error extracting suite info: {str(e)}")
+                suite_name = test_name
+
+            # Store test case info
+            test_cases.append({
+                'suite_name': suite_name,
+                'base_url': base_url,
+                'test_name': test_name,
+                'case_name': case_name,
+                'status': status,
+                'outcome': outcome,
+                'duration': duration,
+                'step_records': step_records,
+                'stdout': stdout
+            })
+
+    # Group test cases by suite
+    suite_groups = {}
+    for tc in test_cases:
+        suite_key = tc['suite_name']
+        if suite_key not in suite_groups:
+            suite_groups[suite_key] = {
+                'name': tc['suite_name'],
+                'base_url': tc['base_url'],
+                'success': True,
+                'time': {
+                    'start_at': start_datetime,
+                    'duration': 0
+                },
+                'stat': {
+                    'successes': 0,
+                    'failures': 0,
+                    'errors': 0,
+                    'skipped': 0
+                },
+                'records': []
+            }
+
+        # Update suite statistics
+        suite = suite_groups[suite_key]
+        suite['time']['duration'] += tc['duration']
+
+        if tc['outcome'] == 'passed':
+            suite['stat']['successes'] += 1
+        elif tc['outcome'] == 'failed':
+            suite['stat']['failures'] += 1
+            suite['success'] = False
+        elif tc['outcome'] == 'error':
+            suite['stat']['errors'] += 1
+            suite['success'] = False
+        elif tc['outcome'] == 'skipped':
+            suite['stat']['skipped'] += 1
+
+        # Add each step as a record
+        for step in tc['step_records']:
+            # Create comprehensive log data
+            full_log_data = {
+                'step_name': step['name'],
+                'status': step['status'],
+                'request': step['request'],
+                'response': step['response'],
+                'timestamp': start_datetime,
+                'full_log': step.get('full_log_content', '')
+            }
+
+            record = {
+                'name': step['name'],
+                'status': step['status'],
+                'start_timestamp': start_datetime,
+                'meta_data': {
+                    'request': step['request'],
+                    'response': step['response']
+                },
+                'full_log': full_log_data  # Complete log data
+            }
+            suite['records'].append(record)
+
+    # Convert suite groups to details list
+    details = list(suite_groups.values())
+
+    # Handle HttpRunner native format (details from summary.json)
+    if 'details' in summary_data and not details:
+        # Process HttpRunner summary.json format
+        for detail in summary_data['details']:
+            test_name = detail.get('name', 'Unknown Test')
+            success = detail.get('success', False)
+            status = 'success' if success else 'failure'
+
+            # Read the run log file to extract step information
+            log_file_path = detail.get('log', '')
+            step_records = []
+
+            # Normalize path (handle Windows backslashes)
+            if log_file_path:
+                original_path = log_file_path
+                log_file_path = os.path.normpath(log_file_path)
+                # Also try with forward slashes if normpath doesn't work
+                if not os.path.exists(log_file_path):
+                    log_file_path = log_file_path.replace('\\', '/')
+                
+            if os.path.exists(log_file_path):
+                try:
+                    with open(log_file_path, 'r', encoding='utf-8') as f:
+                        log_content = f.read()
+
+                    # Parse log for step information
+                    lines = log_content.split('\n')
+                    current_step = None
+
+                    for line in lines:
+                        # Clean ANSI escape codes
+                        clean_line = line.replace('\x1b[0m', '').replace('\x1b[1m', '').replace('\x1b[31m', '').replace('\x1b[32m', '')
+
+                        if 'run step begin:' in clean_line:
+                            # Start of a new step
+                            if current_step:
+                                # Save previous step
+                                step_records.append(current_step)
+
+                            step_name = clean_line.split('run step begin:')[1].strip().split(' >>>>>>')[0]
+                            current_step = {
+                                'name': step_name,
+                                'status': 'success' if success else 'failure',
+                                'request': {
+                                    'url': 'N/A',
+                                    'method': 'N/A',
+                                    'headers': {},
+                                    'json': {}
+                                },
+                                'response': {
+                                    'status_code': 'N/A',
+                                    'response_time_ms': 0
+                                }
+                            }
+
+                        elif line.strip().startswith('url:') and current_step:
+                            # Extract URL from debug log
+                            try:
+                                url_part = line.split('url:')[1].strip()
+                                # Remove any trailing error info
+                                if 'Caused by' in url_part:
+                                    url_part = url_part.split('Caused by')[0].strip()
+                                # Clean up URL
+                                url_part = url_part.rstrip('(').strip()
+                                current_step['request']['url'] = url_part
+                            except:
+                                pass
+
+                        elif line.strip().startswith('method:') and current_step:
+                            # Extract HTTP method from debug log
+                            try:
+                                method_part = line.split('method:')[1].strip()
+                                current_step['request']['method'] = method_part
+                            except:
+                                pass
+
+                        elif '| DEBUG |' in line and 'json:' in line and current_step:
+                            # Extract JSON data from debug log
+                            try:
+                                json_part = line.split('json:')[1].strip()
+                                if json_part.startswith('{'):
+                                    # Try to parse and re-dump for proper formatting
+                                    try:
+                                        import json as json_module
+                                        parsed_json = json_module.loads(json_part)
+                                        current_step['request']['json'] = parsed_json
+                                    except:
+                                        current_step['request']['json'] = json_part
+                            except:
+                                pass
+
+                        elif 'status_code' in line and ':' in line and current_step:
+                            # Extract response status (handle both formats)
+                            try:
+                                if 'status_code :' in line:
+                                    status_part = line.split('status_code :')[1].strip()
+                                elif 'status_code:' in line:
+                                    status_part = line.split('status_code:')[1].strip()
+                                else:
+                                    continue
+                                current_step['response']['status_code'] = status_part
+                            except:
+                                pass
+
+                        elif 'response_time(ms):' in line and current_step:
+                            # Extract response time from client log
+                            try:
+                                time_part = line.split('response_time(ms):')[1].strip()
+                                # Remove "ms" suffix if present
+                                if time_part.endswith(' ms'):
+                                    time_part = time_part[:-3].strip()
+                                current_step['response']['response_time_ms'] = float(time_part)
+                            except:
+                                pass
+
+                    # Don't forget the last step
+                    if current_step:
+                        step_records.append(current_step)
+
+                except Exception as e:
+                    logger.error(f"Error parsing log file {log_file_path}: {e}")
+
+                
+            # Create test suite summary
+            test_suite_summary = {
+                'name': test_name,
+                'base_url': summary_data.get('platform', {}).get('base_url', 'N/A'),
+                'success': success,
+                'time': {
+                    'start_at': detail.get('time', {}).get('start_at', 0),
+                    'duration': detail.get('time', {}).get('duration', 0)
+                },
+                'stat': {
+                    'successes': 1 if success else 0,
+                    'failures': 0 if success else 1,
+                    'errors': 0,
+                    'skipped': 0
+                },
+                'records': []
+            }
+
+            # Add each step as a separate record
+            for step in step_records:
+                # 创建完整的日志数据
+                full_log_data = {
+                    'step_name': step['name'],
+                    'status': step['status'],
+                    'request': step['request'],
+                    'response': step['response'],
+                    'timestamp': start_datetime,
+                    'full_log_content': step.get('full_log_content', '')
+                }
+
+                record = {
+                    'name': step['name'],
+                    'status': step['status'],
+                    'start_timestamp': start_datetime,
+                    'meta_data': {
+                        'request': step['request'],
+                        'response': step['response']
+                    },
+                    'full_log': full_log_data  # 添加完整日志数据
+                }
+                test_suite_summary['records'].append(record)
+
+            # If no steps were extracted, create a default record from the details
+            if not step_records:
+                for record_data in detail.get('records', []):
+                    record = {
+                        'name': record_data.get('name', test_name),
+                        'status': 'success' if record_data.get('success', False) else 'failure',
+                        'start_timestamp': start_datetime,
+                        'meta_data': {
+                            'request': {
+                                'url': record_data.get('data', {}).get('req_resps', [{}])[0].get('request', {}).get('url', 'N/A'),
+                                'method': record_data.get('data', {}).get('req_resps', [{}])[0].get('request', {}).get('method', 'N/A')
+                            },
+                            'response': {
+                                'status_code': record_data.get('data', {}).get('req_resps', [{}])[0].get('response', {}).get('status_code', 'N/A'),
+                                'response_time_ms': record_data.get('data', {}).get('stat', {}).get('response_time_ms', 0)
+                            }
+                        }
+                    }
+                    test_suite_summary['records'].append(record)
+
+            details.append(test_suite_summary)
+
+    # Prepare template data
+    stat_data = summary_data.get('stat', {})
+    time_data = summary_data.get('time', {})
+
+    # Calculate actual test statistics from details
+    total_tests = 0
+    total_successes = 0
+    total_failures = 0
+    total_errors = 0
+    total_skipped = 0
+
+    for detail in details:
+        total_tests += len(detail.get('records', []))
+        for record in detail.get('records', []):
+            status = record.get('status', 'unknown')
+            if status == 'success':
+                total_successes += 1
+            elif status == 'failure':
+                total_failures += 1
+            elif status == 'error':
+                total_errors += 1
+            elif status == 'skipped':
+                total_skipped += 1
+
+    template_data = {
+        'summary': summary_data,
+        'html_report_name': report_name,
+        'time': {
+            'start_datetime': start_datetime,
+            'duration': time_data.get('duration', 0)
+        },
+        'platform': summary_data.get('platform', {}),
+        'stat': {
+            'successes': total_successes,
+            'failures': total_failures,
+            'errors': total_errors,
+            'skipped': total_skipped,
+            'testsRun': total_tests  # Actual number of test steps
+        },
+        'details': details  # Add the detailed test information
+    }
+
+    logger.info(f"Template data stat: {template_data['stat']}")
+    logger.info(f"Template data summary success: {summary_data.get('success', False)}")
+
+    # Render HTML report using extent_report_template.html
+    template_dir = os.path.join(os.getcwd(), "templates")
+    env = Environment(loader=FileSystemLoader(template_dir))
+    template = env.get_template("extent_report_template.html")
+    html_content = template.render(**template_data)
+
+    # Write HTML report to file
+    with open(report_path, 'w', encoding='utf-8') as f:
+        f.write(html_content)
+
+    # Create test report record
+    tests_run = summary_data.get('stat', {}).get('testsRun', 0)
+
+    # 对于 pytest-json-report 格式，使用实际提取的步骤数量
+    if 'tests' in summary_data:
+        # 计算所有details中的records总数
+        actual_tests_run = 0
+        for detail in details:
+            actual_tests_run += len(detail.get('records', []))
+
+        # 如果有提取到的步骤，使用步骤数量
+        if actual_tests_run > 0:
+            tests_run = actual_tests_run
+            logger.info(f"Using actual step count: {tests_run}")
+        else:
+            # 备用：使用pytest tests数组长度
+            tests_run = len(summary_data.get('tests', []))
+            logger.info(f"Updated tests_run from pytest tests array: {tests_run}")
+    elif 'summary' in summary_data:
+        # HttpRunner原生格式的summary
+        tests_run = summary_data['summary'].get('total', 0)
+        logger.info(f"Updated tests_run from summary total: {tests_run}")
+
+    # 最终检查：如果确实没有测试，记录警告但不跳过（可能是配置问题）
+    if tests_run == 0:
+        logger.warning(f"No tests were executed (testsRun=0), but still creating report for debugging")
+        # 不 return，继续创建报告，但设置默认值
+
+    # 准备要存储在数据库中的JSON数据
+    reports_json = json.dumps(template_data, ensure_ascii=False, indent=2)
 
     test_reports = {
         'report_name': report_name,
-        'status': runner.summary.get('success'),
-        'successes': runner.summary.get('stat').get('successes'),
-        'testsRun': runner.summary.get('stat').get('testsRun'),
-        'start_at': runner.summary['time']['start_datetime'],
-        'reports': reports
+        'status': summary_data.get('success', False),
+        'successes': summary_data.get('stat', {}).get('successes', 0),
+        'testsRun': tests_run,
+        'start_at': start_datetime,
+        'reports': reports_json
     }
 
-    TestReports.objects.create(**test_reports)
+    # 确保 testsRun 和 successes 正确设置
+    if 'tests' in summary_data:
+        # 对于 pytest-json-report 格式，使用实际提取的步骤数量
+        actual_step_count = 0
+        actual_successes = 0
+        for detail in details:
+            actual_step_count += len(detail.get('records', []))
+            actual_successes += sum(1 for r in detail.get('records', []) if r.get('status') == 'success')
+
+        if actual_step_count > 0:
+            test_reports['testsRun'] = actual_step_count
+            test_reports['successes'] = actual_successes
+        else:
+            # 备用：使用pytest tests数组
+            test_reports['testsRun'] = len(summary_data['tests'])
+            test_reports['successes'] = sum(1 for t in summary_data['tests'] if t.get('outcome') == 'passed')
+
+        # 注意：TestReports 模型中没有 failures 和 errors 字段，所以不设置
+        failures = sum(1 for t in summary_data['tests'] if t.get('outcome') == 'failed')
+        errors = sum(1 for t in summary_data['tests'] if t.get('outcome') == 'error')
+    elif 'summary' in summary_data:
+        # 从 summary 获取测试结果
+        summary_info = summary_data['summary']
+        test_reports['testsRun'] = summary_info.get('total', test_reports['testsRun'])
+        test_reports['successes'] = summary_info.get('passed', test_reports['successes'])
+        failures = summary_info.get('failed', 0)
+        errors = summary_info.get('errors', 0)
+
+    logger.info(f"Final test_reports data: testsRun={test_reports['testsRun']}, successes={test_reports['successes']}")
+
+    logger.info(f"Creating TestReports record with status: {test_reports['status']}")
+
+    # Check if a report with the same name already exists in the last 5 seconds
+    # This prevents duplicate reports from being created due to multiple JSON files
+    five_seconds_ago = datetime.datetime.now() - datetime.timedelta(seconds=5)
+    existing_reports = TestReports.objects.filter(
+        report_name=report_name,
+        start_at__gte=five_seconds_ago.strftime('%Y-%m-%d %H:%M:%S')
+    )
+
+    if existing_reports.exists():
+        logger.info(f"Report with name '{report_name}' already exists in the last 5 seconds, skipping creation")
+        logger.info(f"Existing reports count: {existing_reports.count()}")
+        return report_path
+
+    try:
+        # 创建数据库记录
+        report_instance = TestReports.objects.create(**test_reports)
+        logger.info(f"Successfully created TestReports record with ID: {report_instance.id}")
+        logger.info(f"Report details - Name: {report_instance.report_name}, Tests: {report_instance.testsRun}, Successes: {report_instance.successes}")
+    except Exception as e:
+        logger.error(f"Failed to create TestReports record: {str(e)}", exc_info=True)
+        # 即使数据库创建失败，也返回HTML报告路径
+        pass
+
     return report_path

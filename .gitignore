@@ -1,6 +1,49 @@
 # Created by .ignore support plugin (hsz.mobi)
-.gitignore
+# Updated for HttpRunnerManager project
+
+# IDE and editor files
 .idea/
+.vscode/
+*.swp
+*.swo
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Django
+*.log
+local_settings.py
+settings_local.py
+settings_dev.py
+db.sqlite3
+db.sqlite3-journal
+
+# HttpRunnerManager specific
 ApiManager/__pycache__/
 ApiManager/logic/__pycache__/
 ApiManager/migrations/__pycache__/
@@ -8,5 +51,40 @@ HttpRunnerManager/__pycache__/
 httprunner/__pycache__/
 pyunitreport/__pycache__/
 BeautifulReport/__pycache__/
-Test Report.html
 ApiManager/templatetags/*.pyc
+
+# Logs and reports
+logs/
+reports/
+server.log
+Test Report.html
+
+# Static files (generated)
+staticfiles/
+
+# Certificates and credentials
+certs/
+cookies.txt
+
+# Test files
+conftest.py
+debug_500.py
+
+# CLAUDE AI files
+.claude/
+.spec-workflow/
+
+# Documentation
+docs/
+
+# Suite files (generated/test data)
+suite/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
